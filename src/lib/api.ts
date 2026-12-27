@@ -14,6 +14,9 @@ import type {
   WeeklyLeaderboardResponse,
 } from '../types';
 
+import { isSupabaseMode } from './supabaseClient';
+import { supabaseBackend } from './supabaseBackend';
+
 let inMemoryToken: string | null = null;
 
 export function setAuthToken(token: string | null) {
@@ -47,7 +50,9 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   getPreview: () =>
-    apiRequest<PublicPreviewResponse>(`/api/public/preview?tzOffset=${getTzOffset()}`),
+    isSupabaseMode
+      ? supabaseBackend.getPreview(getTzOffset())
+      : apiRequest<PublicPreviewResponse>(`/api/public/preview?tzOffset=${getTzOffset()}`),
 
   signup: (payload: {
     displayName: string;
@@ -56,32 +61,48 @@ export const api = {
     password: string;
     major?: string;
   }) =>
-    apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.signup(payload)
+      : apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/signup', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   login: (payload: { identifier: string; password: string }) =>
-    apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.login(payload)
+      : apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   guestLogin: (displayName: string) =>
-    apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/guest', {
-      method: 'POST',
-      body: JSON.stringify({ displayName }),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.guestLogin(displayName)
+      : apiRequest<{ token: string; user: PublicUser; serverTime: number }>('/api/auth/guest', {
+          method: 'POST',
+          body: JSON.stringify({ displayName }),
+        }),
 
-  logout: () => apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () =>
+    isSupabaseMode
+      ? supabaseBackend.logout()
+      : apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
-  me: () => apiRequest<{ user: PublicUser; serverTime: number }>('/api/auth/me'),
+  me: () =>
+    isSupabaseMode
+      ? supabaseBackend.me()
+      : apiRequest<{ user: PublicUser; serverTime: number }>('/api/auth/me'),
 
   getDashboard: () =>
-    apiRequest<DashboardResponse>(`/api/dashboard?tzOffset=${getTzOffset()}`),
+    isSupabaseMode
+      ? supabaseBackend.getDashboard(getTzOffset())
+      : apiRequest<DashboardResponse>(`/api/dashboard?tzOffset=${getTzOffset()}`),
 
   listRooms: () =>
-    apiRequest<{ rooms: StudyRoomSummary[]; serverTime: number }>('/api/rooms'),
+    isSupabaseMode
+      ? supabaseBackend.listRooms()
+      : apiRequest<{ rooms: StudyRoomSummary[]; serverTime: number }>('/api/rooms'),
 
   createRoom: (payload: {
     name: string;
@@ -89,66 +110,96 @@ export const api = {
     topic: string;
     isPrivate: boolean;
   }) =>
-    apiRequest<{ room: StudyRoomSummary; detail: RoomDetail }>('/api/rooms', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.createRoom(payload)
+      : apiRequest<{ room: StudyRoomSummary; detail: RoomDetail }>('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   joinRoom: (codeOrId: string) =>
-    apiRequest<{ room: StudyRoomSummary; detail: RoomDetail }>('/api/rooms/join', {
-      method: 'POST',
-      body: JSON.stringify({ code: codeOrId }),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.joinRoom(codeOrId)
+      : apiRequest<{ room: StudyRoomSummary; detail: RoomDetail }>('/api/rooms/join', {
+          method: 'POST',
+          body: JSON.stringify({ code: codeOrId }),
+        }),
 
   leaveRoom: (roomId: string) =>
-    apiRequest<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
-      method: 'POST',
-    }),
+    isSupabaseMode
+      ? supabaseBackend.leaveRoom(roomId)
+      : apiRequest<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
+          method: 'POST',
+        }),
 
   getRoom: (roomId: string) =>
-    apiRequest<RoomDetail>(
-      `/api/rooms/${encodeURIComponent(roomId)}?tzOffset=${getTzOffset()}`
-    ),
+    isSupabaseMode
+      ? supabaseBackend.getRoom(roomId, getTzOffset())
+      : apiRequest<RoomDetail>(
+          `/api/rooms/${encodeURIComponent(roomId)}?tzOffset=${getTzOffset()}`
+        ),
 
   getDailyLeaderboard: (date?: string) =>
-    apiRequest<DailyLeaderboardResponse>(
-      `/api/leaderboards/daily?tzOffset=${getTzOffset()}${
-        date ? `&date=${encodeURIComponent(date)}` : ''
-      }`
-    ),
+    isSupabaseMode
+      ? supabaseBackend.getDailyLeaderboard(getTzOffset(), date)
+      : apiRequest<DailyLeaderboardResponse>(
+          `/api/leaderboards/daily?tzOffset=${getTzOffset()}${
+            date ? `&date=${encodeURIComponent(date)}` : ''
+          }`
+        ),
 
   getWeeklyLeaderboard: () =>
-    apiRequest<WeeklyLeaderboardResponse>(`/api/leaderboards/weekly?tzOffset=${getTzOffset()}`),
+    isSupabaseMode
+      ? supabaseBackend.getWeeklyLeaderboard(getTzOffset())
+      : apiRequest<WeeklyLeaderboardResponse>(
+          `/api/leaderboards/weekly?tzOffset=${getTzOffset()}`
+        ),
 
   searchUsers: (q: string) =>
-    apiRequest<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`),
+    isSupabaseMode
+      ? supabaseBackend.searchUsers(q)
+      : apiRequest<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`),
 
   getProfile: (idOrUsername: string) =>
-    apiRequest<UserProfileResponse>(
-      `/api/users/${encodeURIComponent(idOrUsername)}/profile?tzOffset=${getTzOffset()}`
-    ),
+    isSupabaseMode
+      ? supabaseBackend.getProfile(idOrUsername, getTzOffset())
+      : apiRequest<UserProfileResponse>(
+          `/api/users/${encodeURIComponent(idOrUsername)}/profile?tzOffset=${getTzOffset()}`
+        ),
 
   updateProfile: (payload: { displayName?: string; bio?: string; major?: string }) =>
-    apiRequest<{ user: PublicUser }>('/api/users/me', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.updateProfile(payload)
+      : apiRequest<{ user: PublicUser }>('/api/users/me', {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
 
-  getFriends: () => apiRequest<FriendsResponse>('/api/friends'),
+  getFriends: () =>
+    isSupabaseMode
+      ? supabaseBackend.getFriends()
+      : apiRequest<FriendsResponse>('/api/friends'),
 
   sendFriendRequest: (userId: string) =>
-    apiRequest<{ ok: boolean; id: string }>('/api/friends/request', {
-      method: 'POST',
-      body: JSON.stringify({ userId }),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.sendFriendRequest(userId)
+      : apiRequest<{ ok: boolean; id: string }>('/api/friends/request', {
+          method: 'POST',
+          body: JSON.stringify({ userId }),
+        }),
 
   respondFriendRequest: (requestId: string, action: 'accept' | 'decline') =>
-    apiRequest<{ ok: boolean; status: string }>('/api/friends/respond', {
-      method: 'POST',
-      body: JSON.stringify({ requestId, action }),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.respondFriendRequest(requestId, action)
+      : apiRequest<{ ok: boolean; status: string }>('/api/friends/respond', {
+          method: 'POST',
+          body: JSON.stringify({ requestId, action }),
+        }),
 
-  getExams: () => apiRequest<ExamsResponse>('/api/exams'),
+  getExams: () =>
+    isSupabaseMode
+      ? supabaseBackend.getExams()
+      : apiRequest<ExamsResponse>('/api/exams'),
 
   createExam: (payload: {
     subject: string;
@@ -156,39 +207,52 @@ export const api = {
     notes?: string;
     maxMarks?: number;
   }) =>
-    apiRequest<{ exam: ExamRecord; serverTime: number }>('/api/exams', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.createExam(payload)
+      : apiRequest<{ exam: ExamRecord; serverTime: number }>('/api/exams', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   deleteExam: (examId: string) =>
-    apiRequest<{ ok: boolean }>(`/api/exams/${encodeURIComponent(examId)}`, {
-      method: 'DELETE',
-    }),
+    isSupabaseMode
+      ? supabaseBackend.deleteExam(examId)
+      : apiRequest<{ ok: boolean }>(`/api/exams/${encodeURIComponent(examId)}`, {
+          method: 'DELETE',
+        }),
 
   submitExamMarks: (
     examId: string,
     payload: { marksObtained?: number; maxMarks?: number; action?: 'save' | 'skip' }
   ) =>
-    apiRequest<{ exam: ExamRecord }>(`/api/exams/${encodeURIComponent(examId)}/marks`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.submitExamMarks(examId, payload)
+      : apiRequest<{ exam: ExamRecord }>(`/api/exams/${encodeURIComponent(examId)}/marks`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
-  getSettings: () => apiRequest<{ settings: UserSettings }>('/api/settings'),
+  getSettings: () =>
+    isSupabaseMode
+      ? supabaseBackend.getSettings()
+      : apiRequest<{ settings: UserSettings }>('/api/settings'),
 
   updateSettings: (payload: Partial<UserSettings>) =>
-    apiRequest<{ settings: UserSettings }>('/api/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+    isSupabaseMode
+      ? supabaseBackend.updateSettings(payload)
+      : apiRequest<{ settings: UserSettings }>('/api/settings', {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
 
   getAnalysis: (month?: string) =>
-    apiRequest<AnalysisResponse>(
-      `/api/analysis?tzOffset=${getTzOffset()}${
-        month ? `&month=${encodeURIComponent(month)}` : ''
-      }`
-    ),
+    isSupabaseMode
+      ? supabaseBackend.getAnalysis(getTzOffset(), month)
+      : apiRequest<AnalysisResponse>(
+          `/api/analysis?tzOffset=${getTzOffset()}${
+            month ? `&month=${encodeURIComponent(month)}` : ''
+          }`
+        ),
 };
 
 export function getWebSocketUrl(): string {

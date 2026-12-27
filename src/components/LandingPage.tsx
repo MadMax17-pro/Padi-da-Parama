@@ -10,7 +10,7 @@ import {
 import type { PublicPreviewResponse } from '../types';
 import { BrandMark, UserAvatar } from './BrandMark';
 
-const HERO_IMAGE = '/src/assets/images/hero_study_loft_1798342805451.jpg';
+const HERO_IMAGE = `${import.meta.env.BASE_URL}src/assets/images/hero_study_loft_1798342805451.jpg`;
 
 interface LandingPageProps {
   preview: PublicPreviewResponse | null;
@@ -136,10 +136,10 @@ export function LandingPage({
             <div className="absolute bottom-0 left-0 right-0 p-6 flex items-end justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-[#B9A2FB]">
-                  Live room open now
+                  {featuredRoom ? 'Live room open now' : 'Ready when you are'}
                 </p>
                 <p className="font-display text-xl font-semibold text-white mt-0.5">
-                  {featuredRoom ? featuredRoom.name : 'Night Owls Lounge'}
+                  {featuredRoom ? featuredRoom.name : 'Start your first study room'}
                 </p>
                 <p className="text-xs text-[#C7CBD8] mt-1 tabular-nums">
                   {featuredRoom

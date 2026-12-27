@@ -43,8 +43,12 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(__dirname, 'data');
 const IS_PROD = process.env.NODE_ENV === 'production';
-const PUBLIC_LAUNCH = process.env.PUBLIC_LAUNCH === 'true';
-const ALLOW_GUEST_LOGIN = process.env.ALLOW_GUEST_LOGIN !== 'false';
+const rawPublicLaunch = process.env.PUBLIC_LAUNCH?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+const PUBLIC_LAUNCH =
+  rawPublicLaunch === 'true' ||
+  (!rawPublicLaunch && IS_PROD && Boolean(process.env.DATABASE_URL?.trim()));
+const rawAllowGuest = process.env.ALLOW_GUEST_LOGIN?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+const ALLOW_GUEST_LOGIN = rawAllowGuest !== 'false';
 const SESSION_COOKIE_NAME = 'pdp_session';
 const SESSION_MAX_AGE_SECONDS = 14 * 86400;
 
@@ -2164,7 +2168,9 @@ app.get('/api/dashboard', requireAuth, (req: AuthedRequest, res) => {
     .filter((u) => u.isOnline)
     .sort((a, b) => (a.currentStatus === 'studying' ? -1 : b.currentStatus === 'studying' ? 1 : 0));
 
-  const recentIds = store.recentRoomsByUser[user.id] || ['r_night_owls', 'r_exam_sprint', 'r_calm_coding'];
+  const recentIds =
+    store.recentRoomsByUser[user.id] ||
+    (PUBLIC_LAUNCH ? [] : ['r_night_owls', 'r_exam_sprint', 'r_calm_coding']);
   const recentRooms = recentIds
     .map((id) => store.rooms.find((r) => r.id === id))
     .filter((r): r is StoredRoom => Boolean(r))

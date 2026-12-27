@@ -16,6 +16,8 @@ import {
   Link2,
 } from 'lucide-react';
 import { api, getAuthToken, getTzOffset, getWebSocketUrl } from '../lib/api';
+import { isSupabaseMode, supabase } from '../lib/supabaseClient';
+import { supabaseBackend } from '../lib/supabaseBackend';
 import {
   computeTimerDisplay,
   formatClock,
@@ -75,6 +77,10 @@ export function LiveStudyRoom({
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const onlineIdsRef = useRef<Set<string>>(new Set());
+  const refreshRoomRef = useRef<(() => Promise<void>) | null>(null);
+  const knownMsgIdsRef = useRef<Set<string>>(new Set(initialRoom.messages.map((m) => m.id)));
+  const hasInitialScrolledRef = useRef(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const completionSentKeyRef = useRef<string | null>(null);
@@ -89,9 +95,144 @@ export function LiveStudyRoom({
     return () => window.clearInterval(id);
   }, []);
 
-  // Real WebSocket connection for room presence, timer sync & live chat
+  // Real-time connection for room presence, timer sync & live chat
   useEffect(() => {
     let active = true;
+
+    if (isSupabaseMode && supabase) {
+      const client = supabase;
+      const roomId = initialRoom.room.id;
+      let refreshing = false;
+      let queued = false;
+
+      const refreshRoom = async () => {
+        if (!active) return;
+        if (refreshing) {
+          queued = true;
+          return;
+        }
+        refreshing = true;
+        try {
+          const detail = await supabaseBackend.getRoom(
+            roomId,
+            getTzOffset(),
+            new Set(onlineIdsRef.current)
+          );
+          if (!active) return;
+          onClockSync(detail.serverTime);
+          setRoom(detail.room);
+          setParticipants(detail.participants);
+
+          const prevIds = knownMsgIdsRef.current;
+          const incoming = detail.messages.filter((m) => !prevIds.has(m.id));
+          knownMsgIdsRef.current = new Set(detail.messages.map((m) => m.id));
+          setMessages(detail.messages);
+
+          if (!hasInitialScrolledRef.current) {
+            hasInitialScrolledRef.current = true;
+            window.requestAnimationFrame(() => scrollChatToBottom(false));
+          } else if (incoming.length > 0) {
+            const sentByMe = incoming.some((m) => m.userId === currentUser?.id);
+            if (isNearBottomRef.current || sentByMe) {
+              window.requestAnimationFrame(() => scrollChatToBottom(true));
+            } else {
+              setUnreadCount((c) => c + incoming.length);
+            }
+          }
+        } catch {
+          // Transient network errors will recover on next realtime event
+        } finally {
+          refreshing = false;
+          if (queued && active) {
+            queued = false;
+            void refreshRoom();
+          }
+        }
+      };
+      refreshRoomRef.current = refreshRoom;
+
+      const presenceKey =
+        currentUser?.id || `anon_${Math.random().toString(36).slice(2, 8)}`;
+      const channel = client.channel(`pdp-room:${roomId}`, {
+        config: { presence: { key: presenceKey } },
+      });
+
+      const syncOnlineFromPresence = () => {
+        const state = channel.presenceState() as Record<
+          string,
+          Array<{ userId?: string }>
+        >;
+        const ids = new Set<string>();
+        for (const entries of Object.values(state)) {
+          for (const entry of entries) {
+            if (typeof entry.userId === 'string' && entry.userId) {
+              ids.add(entry.userId);
+            }
+          }
+        }
+        onlineIdsRef.current = ids;
+        void refreshRoom();
+      };
+
+      channel
+        .on('presence', { event: 'sync' }, syncOnlineFromPresence)
+        .on('presence', { event: 'join' }, syncOnlineFromPresence)
+        .on('presence', { event: 'leave' }, syncOnlineFromPresence)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'room_timers',
+            filter: `room_id=eq.${roomId}`,
+          },
+          () => void refreshRoom()
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'room_members',
+            filter: `room_id=eq.${roomId}`,
+          },
+          () => void refreshRoom()
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'chat_messages',
+            filter: `room_id=eq.${roomId}`,
+          },
+          () => void refreshRoom()
+        );
+
+      const bootstrap = async () => {
+        if (currentUser) {
+          await supabaseBackend.ensureRoomMembership(roomId).catch(() => {});
+        }
+        if (!active) return;
+        channel.subscribe(async (status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            if (currentUser) {
+              await channel.track({ userId: currentUser.id }).catch(() => {});
+            }
+            void refreshRoom();
+          }
+        });
+      };
+
+      void bootstrap();
+
+      return () => {
+        active = false;
+        refreshRoomRef.current = null;
+        void client.removeChannel(channel);
+      };
+    }
+
     let reconnectTimer: number | null = null;
 
     const connect = () => {
@@ -195,14 +336,15 @@ export function LiveStudyRoom({
 
   // Auto-complete countdown / pomodoro when reaching 00:00 (only for own timer!)
   useEffect(() => {
-    if (!myParticipant || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (!myParticipant) return;
+    if (!isSupabaseMode && (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)) return;
     const t = myParticipant.timer;
     if (t.mode === 'stopwatch') return;
     if (t.status !== 'studying' && t.status !== 'break') return;
     const { isComplete } = computeTimerDisplay(t, serverNow);
     if (isComplete && completionSentKeyRef.current !== t.sessionKey) {
       completionSentKeyRef.current = t.sessionKey;
-      wsRef.current.send(JSON.stringify({ type: 'timer:action', action: 'complete' }));
+      sendTimerAction('complete');
       onToast(
         t.phase === 'focus'
           ? 'Round complete! Take a short break when you are ready.'
@@ -214,6 +356,20 @@ export function LiveStudyRoom({
   const sendTimerAction = (action: string, extra: Record<string, unknown> = {}) => {
     if (!currentUser) {
       onRequireAuth('Sign in or hop in as a guest to control your own study timer.');
+      return;
+    }
+    if (isSupabaseMode) {
+      supabaseBackend
+        .applyTimerAction(room.id, room.name, action, extra)
+        .then((res) => {
+          if (res.sessionLogged) {
+            onToast('Study session saved to your leaderboard totals.');
+          }
+          void refreshRoomRef.current?.();
+        })
+        .catch((err) => {
+          onToast(err instanceof Error ? err.message : 'Could not update timer.');
+        });
       return;
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -251,6 +407,19 @@ export function LiveStudyRoom({
     }
     const text = chatInput.trim();
     if (!text) return;
+    if (isSupabaseMode) {
+      setChatInput('');
+      setShowEmojiPicker(false);
+      supabaseBackend
+        .sendChatMessage(room.id, text)
+        .then(() => {
+          void refreshRoomRef.current?.();
+        })
+        .catch((err) => {
+          onToast(err instanceof Error ? err.message : 'Could not send message.');
+        });
+      return;
+    }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       onToast('Reconnecting to chat...');
       return;
@@ -268,7 +437,7 @@ export function LiveStudyRoom({
   };
 
   const handleCopyInviteLink = async () => {
-    const url = `${window.location.origin}/?room=${encodeURIComponent(room.code)}`;
+    const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(room.code)}`;
     await navigator.clipboard.writeText(url).catch(() => {});
     setCopiedLink(true);
     onToast('Invite link copied to clipboard.');
