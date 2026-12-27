@@ -1,0 +1,6 @@
+{
+  "name": "Padi da Parama",
+  "description": "Better together ! A real-time multiplayer group study website with synchronized live timer tiles, room chat, daily and weekly leaderboards, appreciation cards, and friends.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
